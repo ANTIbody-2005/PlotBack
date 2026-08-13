@@ -1,7 +1,10 @@
 This is a visualization tool developed to enable quality control during the decoding process of image-based spatial transcriptomics (specifically, STARmap and its extensions).
+
 This tool can overlay .tif (raw or processed fluorescence image), .csv (decoded spot coordinates), .json/.geojson (polygonal boundaries of cell segmentation) into an RGB image, distinguishing the layers by specifying color channels.
+
 This tool is mainly used for auxiliary quality control after large-scale HPC calculations, so the output results need to be viewed with FIJI.
-Yes, this tool is mainly for our own use ^_^
+
+**Yes, this tool is mainly for our own use**
 
 How to use:
 
