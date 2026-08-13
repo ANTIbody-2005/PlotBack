@@ -9,7 +9,7 @@ This tool is mainly used for auxiliary quality control after large-scale HPC cal
 How to use:
 
 In a SLURM system
-
+```bash
 sbatch --array=1-1%1 \
     submit_plotback.sh \
     R_DIR \
@@ -20,6 +20,7 @@ sbatch --array=1-1%1 \
     B_FILENAME \
     OUTPUT_DIR \
     PREFIX
+```
 
 Parameter description:
 R/G/B_DIR: Point to the upper level of Position, such as ./01_data/round001 or ./02_registration; or use the Position wildcard form ./02_registration/*/interm to specify the folder across Position
@@ -28,6 +29,7 @@ OUTPUT_DIR: OUTPUT_DIR/PlotBack will be created automatically, and all output fi
 PREFIX: (Optional) Add a unified prefix before the output file name to facilitate distinguishing the results of different tasks
 
 Example:
+```bash
 sbatch --array=1%256 \
     /gpfs/share/home/2300012260/02_Scripts/05_PlotBack/03_plotBack_v3/submit_plotback.sh \
     /gpfs/share/home/2300012260/01_project/08_projGBM/01_Data/002_spotFindingTest_251104/001_bfDecon/02_registration002_pureSpotiflow \
@@ -38,3 +40,4 @@ sbatch --array=1%256 \
     "*.tif" \
     /gpfs/share/home/2300012260/01_project/08_projGBM/02_Scripts/00_para_test/005_plotback \
     test
+```
