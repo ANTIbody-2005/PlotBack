@@ -1,2 +1,2 @@
-# bash scripts for SLURM submission
-*.sh
+# Any test scripts
+*test*
