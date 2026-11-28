@@ -4,13 +4,12 @@
 
 PlotBack overlays detected or decoded transcript coordinates, fluorescence microscopy images, and cell segmentation outlines in a common RGB image. It was developed for STARmap and related imaging-based workflows, where comparing computational outputs against the original images helps identify missed spots, false detections, and spatial alignment problems.
 
-The output is an 8-bit RGB TIFF image or z-stack that can be inspected in Fiji/ImageJ. PlotBack is a visualization utility, not a spot detector, decoder, registration algorithm, or segmentation method.
-
+The output is an 8-bit RGB TIFF image or z-stack that can be inspected in Fiji/ImageJ.
 ## Example output
 
 ![PlotBack overlay with red cross markers on blue fluorescent spots](examples/demo_overlay.png)
 
-*PlotBack overlay from real imaging data (cropped): blue = fluorescence intensity; red crosses = reported spot coordinates. Spots without a marker, or markers without an underlying spot, point to missed or spurious detections.*
+*PlotBack overlay from real imaging data (cropped): blue = fluorescence intensity; red crosses = reported spot coordinates.*
 
 ## Features
 
@@ -22,7 +21,7 @@ The output is an 8-bit RGB TIFF image or z-stack that can be inspected in Fiji/I
 
 ## Requirements
 
-- Bash and MATLAB (tested with R2023a). The `matlab` executable must be on `PATH`, or passed with `--matlab`.
+- Bash and MATLAB. The `matlab` executable must be on `PATH`, or passed with `--matlab`.
 - Image Processing Toolbox for polygon outlines (`poly2mask`, `bwperim`). Not needed for TIFF and CSV layers only.
 - Fiji/ImageJ (optional, recommended for inspecting TIFF stacks).
 
@@ -114,7 +113,7 @@ Minimal polygon JSON:
 {"1": [[10,10], [30,10], [30,35], [10,35]]}
 ```
 
-TIFF file patterns are sorted by name and at most the first three files are loaded. CSV and polygon file patterns use the first matching file after sorting. A missing or unreadable input file is an error for that FOV (it is never silently left blank); a spot CSV with a header but no rows gives an empty layer. Image layers should have matching dimensions after any projection/merging. PlotBack does not register images or transform spot coordinates between reference frames.
+TIFF file patterns are sorted by name and at most the first three files are loaded. CSV and polygon file patterns use the first matching file after sorting. A missing or unreadable input file is an error for that FOV; a spot CSV with a header but no rows gives an empty layer. Image layers should have matching dimensions after any projection/merging. PlotBack does not register images or transform spot coordinates between reference frames.
 
 8-bit unsigned images are used as-is (unless `--norm-quantile` is below 1). All other images are scaled linearly and independently per TIFF so that 0 maps to 0 and the `--norm-quantile` intensity of the whole stack (by default the maximum) maps to 255; values outside this range are clipped. Therefore, the output is intended for visual inspection, not quantitative fluorescence measurement. Markers near the image border are clipped; spots whose centre lies outside the image are skipped.
 
@@ -147,23 +146,3 @@ sbatch --array=1-"$N"%10 plotback_job.sh
 ```
 
 Add `-p <partition>` (or other options) to `sbatch` as your cluster requires. Call `plotback.sh` from the job script rather than submitting it directly: `sbatch` copies the submitted script to a spool directory, so it would no longer find `core_program/` next to itself. Without `--array`, the job processes all FOVs one after another.
-
-## Repository structure
-
-```text
-plotback.sh           Command-line entry point
-core_program/
-  PlotBack.m          Main RGB overlay workflow
-  LoadImageStack.m    TIFF loading and intensity scaling
-  LoadSpotsData.m     CSV parsing
-  LoadJsonPolygon.m   Polygon parsing
-  DrawMarkers3D.m     Cross-marker rendering
-  DrawPolygonMask.m   Cell outline rendering
-  SaveRGBStack.m      RGB TIFF export
-examples/
-  demo_overlay.png    Example overlay preview (real imaging data)
-```
-
-## Project status
-
-Developed as a research utility for imaging-based spatial transcriptomics quality control. The repository contains the visualization code and a single cropped example overlay generated from real imaging data; no raw images or spot tables are included.
