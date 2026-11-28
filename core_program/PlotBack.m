@@ -5,35 +5,43 @@ function PlotBack(position_name, ...
                   output_dir, ...
                   varargin)
 
-% PlotBack - 通用多通道可视化工具
+% PlotBack - Overlay images, spot coordinates and cell outlines as an RGB stack
 %
-% 语法:
+% Syntax:
 %   PlotBack(pos_name, r_dir, r_file, g_dir, g_file, b_dir, b_file, out_dir, ...)
 %
-% 描述:
-%   该函数读取需要置于 RGB 三个layer的内容（ 3D 图像或 CSV 斑点坐标，也可以为空；至少需要一张图像），
-%   将其合成为可视化图像并保存。
+% Description:
+%   Loads up to three layers (3D TIFF images, spot CSVs or polygon JSONs; a layer
+%   may be left empty) into the red, green and blue channels of an 8-bit RGB
+%   stack and saves it as TIFF. At least one layer must be a TIFF image, which
+%   defines the output size.
 %
-% 必需参数:
-%   position_name  - 字符型，位置名称 (用于文件命名)
-%   x_dir          - 字符型，R/G/B layer文件的文件夹路径
-%   x_filename     - 字符型，文件名 (支持通配符 *，或空字符串来表示不使用该layer)
-%   output_dir     - 字符型，输出目录
+% Required arguments:
+%   position_name  - char, FOV name (used in output file names)
+%   x_dir          - char, folder of the R/G/B layer file
+%   x_filename     - char, file name (wildcards allowed; '' leaves the layer empty)
+%   output_dir     - char, output folder
 %
-% 可选参数 (varargin):
-%   channel_merge - 逻辑值 (default: false)
-%                    true:  图像合并保存 (对通道维做最大投影)
-%                    false: 不同通道分开保存为单通道
-%   z_projection   - 逻辑值 (default: false)
-%                    true:  对 Z 轴做最大投影后再保存
-%                    false: 保持原始 Z 轴
-%   marker_size    - 数值型 (default: 1)，斑点标记十字的延伸半径 (例如，1 表示3*3的十字)
-%   prefix         - 字符型 (default: '')，输出文件名的前缀
+% Optional name-value arguments:
+%   channel_merge    - logical (default: false)
+%                      true:  merge imaging channels (maximum over channels)
+%                      false: save one RGB TIFF per imaging channel
+%   z_projection     - logical (default: false)
+%                      true:  maximum-intensity projection over z
+%                      false: keep the z-stack
+%   marker_size      - integer (default: 1), cross-arm radius of spot markers in
+%                      pixels (e.g. 1 gives a 3x3 cross)
+%   marker_intensity - numeric (default: 255), marker intensity (clipped to 0-255)
+%   norm_quantile    - numeric in (0, 1] (default: 1), intensity quantile of each
+%                      TIFF that is mapped to 255 (1 = maximum intensity)
+%   prefix           - char (default: ''), prefix for output file names
+%   voxel_size       - scalar or [Y, X, Z] (default: [1, 1, 1]), polygon
+%                      coordinate units per pixel
 
-    %% --- 1. 参数解析 ---
+    %% --- 1. Parse arguments ---
     p = inputParser;
-    
-    % 必需参数
+
+    % Required arguments
     addRequired(p, 'position_name', @ischar);
     addRequired(p, 'r_dir', @ischar);
     addRequired(p, 'r_filename', @ischar);
@@ -42,65 +50,63 @@ function PlotBack(position_name, ...
     addRequired(p, 'b_dir', @ischar);
     addRequired(p, 'b_filename', @ischar);
     addRequired(p, 'output_dir', @ischar);
-    
-    % 可选参数
+
+    % Optional arguments
     default_channel_merge = false;
     default_z_projection = false;
     default_marker_size = 1;
     default_marker_intensity = 255;
+    default_norm_quantile = 1;
     default_prefix = '';
-    default_voxel_size = [1, 1, 1]; % 默认体素大小 (um/pixel)
-
+    default_voxel_size = [1, 1, 1]; % physical units per pixel
 
     addParameter(p, 'channel_merge', default_channel_merge, @islogical);
     addParameter(p, 'z_projection', default_z_projection, @islogical);
-    addParameter(p, 'marker_size', default_marker_size, @isnumeric);
-    addParameter(p, 'marker_intensity', default_marker_intensity, @isnumeric);
+    addParameter(p, 'marker_size', default_marker_size, ...
+                 @(x) isnumeric(x) && isscalar(x) && x >= 0 && x == round(x));
+    addParameter(p, 'marker_intensity', default_marker_intensity, @(x) isnumeric(x) && isscalar(x));
+    addParameter(p, 'norm_quantile', default_norm_quantile, ...
+                 @(x) isnumeric(x) && isscalar(x) && x > 0 && x <= 1);
     addParameter(p, 'prefix', default_prefix, @ischar);
     addParameter(p, 'voxel_size', default_voxel_size, @(x) isnumeric(x) && (numel(x)==1 || numel(x)==3));
 
     try
         parse(p, position_name, r_dir, r_filename, g_dir, g_filename, b_dir, b_filename, output_dir, varargin{:});
     catch ME
-        error('输入参数解析错误: %s', ME.message);
+        error('PlotBack:badArguments', 'PlotBack: invalid arguments: %s', ME.message);
     end
-    
+
     opts = p.Results;
-    
-    % 确保输出目录存在
+
+    % Make sure the output folder exists
     if ~exist(opts.output_dir, 'dir')
         mkdir(opts.output_dir);
     end
-    
-    % 运行前输出参数信息
-    fprintf('\n--- 开始 PlotBack 任务 ---\n');
-    fprintf('FOV (position_name) : %s\n', opts.position_name);
-    fprintf('R layer 目录 (r_dir) : %s\n', opts.r_dir);
-    fprintf('R layer 文件名 (r_filename) : %s\n', opts.r_filename);
-    fprintf('G layer 目录 (g_dir) : %s\n', opts.g_dir);
-    fprintf('G layer 文件名 (g_filename) : %s\n', opts.g_filename);
-    fprintf('B layer 目录 (b_dir) : %s\n', opts.b_dir);
-    fprintf('B layer 文件名 (b_filename) : %s\n', opts.b_filename);
-    fprintf('输出目录 (output_dir) : %s\n', opts.output_dir);
-    fprintf('-------------------------\n\n');
+
+    % Print the run configuration
+    fprintf('\n--- PlotBack: %s ---\n', opts.position_name);
+    fprintf('R layer : %s\n', layer_label(opts.r_dir, opts.r_filename));
+    fprintf('G layer : %s\n', layer_label(opts.g_dir, opts.g_filename));
+    fprintf('B layer : %s\n', layer_label(opts.b_dir, opts.b_filename));
+    fprintf('Output  : %s\n', opts.output_dir);
+    fprintf('-------------------------\n');
 
 
-    %% --- 2. 初始化 Layer 信息 ---
+    %% --- 2. Initialise layer information ---
     layers = struct('id', {'R', 'G', 'B'}, ...
-                    'idx', {1, 2, 3}, ... % 对应第 5 维的索引
+                    'idx', {1, 2, 3}, ... % index along the 5th (RGB) dimension
                     'dir', {opts.r_dir, opts.g_dir, opts.b_dir}, ...
                     'raw_fname', {opts.r_filename, opts.g_filename, opts.b_filename}, ...
                     'fnames', {{}, {}, {}}, ...
                     'type', {'', '', ''}, ...
+                    'image_size', {[], [], []}, ...
                     'data', {[], [], []});
 
-    ref_size = []; % 参考图像尺寸 [H, W, Z, C]
 
-
-    %% --- 3. 数据加载 ---
+    %% --- 3. Load data ---
     for i = 1:3
         if isempty(layers(i).raw_fname)
-            continue; 
+            continue;
         end
 
         working_dir = layers(i).dir;
@@ -108,130 +114,120 @@ function PlotBack(position_name, ...
 
         if strcmpi(ext, '.tif') || strcmpi(ext, '.tiff')
             layers(i).type = 'image';
-            % LoadImageStack 返回 [H, W, Z, C] 和 文件名Cell
-            [img_data, found_files] = LoadImageStack(working_dir, layers(i).raw_fname);
-            
-            layers(i).data = img_data;
-            layers(i).fnames = found_files;
-            
-            [h, w, z, c] = size(img_data);
-
-            curr_size = [h, w, z, c];
-            layers(i).image_size = curr_size;
+            % LoadImageStack returns a [H, W, Z, C] uint8 array and the file names
+            [img_data, found_files] = LoadImageStack(working_dir, layers(i).raw_fname, opts.norm_quantile);
+            raw_size = size4(img_data);
 
             if opts.z_projection
-                layers(i).data = max(layers(i).data, [], 3); % Z 轴最大投影
-                layers(i).image_size(3) = 1;
+                img_data = max(img_data, [], 3); % maximum projection over z
             end
             if opts.channel_merge
-                layers(i).data = max(layers(i).data, [], 4); % 通道维最大投影
-                layers(i).image_size(4) = 1;
+                img_data = max(img_data, [], 4); % maximum over imaging channels
             end
 
-            if isempty(ref_size)
-                ref_size = layers(i).image_size;
-                fprintf('  Layer %s (Image): 图像尺寸 [%d, %d, %d, %d], data尺寸 [%d, %d, %d, %d]\n', ...
-                    layers(i).id, curr_size(1), curr_size(2), curr_size(3), curr_size(4), layers(i).image_size(1), layers(i).image_size(2), layers(i).image_size(3), layers(i).image_size(4));
-            else
-                if all(ref_size == layers(i).image_size)
-                    fprintf('  Layer %s (Image): 图像尺寸 [%d, %d, %d, %d], data尺寸 [%d, %d, %d, %d]\n', ...
-                        layers(i).id, curr_size(1), curr_size(2), curr_size(3), curr_size(4), layers(i).image_size(1), layers(i).image_size(2), layers(i).image_size(3), layers(i).image_size(4));
-                else
-                    fprintf('  Layer %s (Image): 图像尺寸 [%d, %d, %d, %d] 与当前ref_size不匹配\n', ...
-                            layers(i).id, layers(i).image_size(1), layers(i).image_size(2), layers(i).image_size(3), layers(i).image_size(4));
-                end
-            end
-
+            layers(i).data = img_data;
+            layers(i).fnames = found_files;
+            layers(i).image_size = size4(img_data);
+            fprintf('  Layer %s (image): %d file(s), size [%s] -> [%s] (H x W x Z x C)\n', ...
+                    layers(i).id, numel(found_files), size_str(raw_size), size_str(layers(i).image_size));
 
         elseif strcmpi(ext, '.csv')
             layers(i).type = 'spots';
-            % LoadSpotsData 返回 Table 和 文件名Cell
+            % LoadSpotsData returns a table and the file name
             [spots_table, found_files] = LoadSpotsData(working_dir, layers(i).raw_fname);
-            
-            layers(i).data = spots_table;
-            layers(i).fnames = found_files;
+
             if opts.z_projection
-                layers(i).data.z = ones(height(spots_table), 1); % Z 设为 1
-                layers(i).data.coords(:, 3) = 1;
+                spots_table.z(:) = 1; % all spots on the single projected slice
+                spots_table.coords(:, 3) = 1;
             end
             if opts.channel_merge
-                layers(i).data.channel = ones(height(spots_table), 1); % Channel 设为 1
+                spots_table.channel(:) = 1; % all spots on the merged channel
             end
-            fprintf('  Layer %s (Spots): %d 个斑点\n', layers(i).id, height(spots_table));
-
+            layers(i).data = spots_table;
+            layers(i).fnames = found_files;
+            fprintf('  Layer %s (spots): %d spot(s)\n', layers(i).id, height(spots_table));
 
         elseif strcmpi(ext, '.json') || strcmpi(ext, '.geojson')
             layers(i).type = 'polygons';
-            % LoadJsonPolygon 返回 结构体数组 和 文件名Cell
+            % LoadJsonPolygon returns a struct array and the file name
             [polygons_struct, found_files] = LoadJsonPolygon(working_dir, layers(i).raw_fname);
-            
+
             layers(i).data = polygons_struct;
             layers(i).fnames = found_files;
-            fprintf('  Layer %s (Polygon): %d 个 cell\n', layers(i).id, length(polygons_struct));
+            fprintf('  Layer %s (polygons): %d cell(s)\n', layers(i).id, length(polygons_struct));
 
         else
-            error('Layer %s 文件类型不合法: %s, 跳过该layer!', layers(i).id, layers(i).raw_fname);
+            error('PlotBack:badFileType', ...
+                  'PlotBack: layer %s has an unsupported file type: "%s" (expected .tif/.tiff, .csv or .json/.geojson).', ...
+                  layers(i).id, layers(i).raw_fname);
         end
     end
 
-    if isempty(ref_size)
-        error('Error: 无法PlotBack，至少需要一个图像文件 (.tif) 来确定输出图像尺寸!');
+
+    %% --- 4. Check image sizes ---
+    image_ids = find(strcmp({layers.type}, 'image'));
+    if isempty(image_ids)
+        error('PlotBack:noImage', ...
+              'PlotBack: at least one layer must be a TIFF image (.tif/.tiff) to define the output size.');
+    end
+
+    ref_id = image_ids(1);
+    ref_size = layers(ref_id).image_size; % reference size [H, W, Z, C]
+    for i = image_ids(2:end)
+        if ~isequal(layers(i).image_size, ref_size)
+            error('PlotBack:sizeMismatch', ...
+                  ['PlotBack: image layers differ in size (H x W x Z x C, after projection/merging): ' ...
+                   'layer %s (%s) is [%s], layer %s (%s) is [%s].'], ...
+                  layers(ref_id).id, layers(ref_id).raw_fname, size_str(ref_size), ...
+                  layers(i).id, layers(i).raw_fname, size_str(layers(i).image_size));
+        end
     end
 
 
-    %% --- 4. 构建 5D RGB 堆栈 ---
-    % 维度定义: [Height, Width, Z-slice, Channel(N), Layer(3)]
-
-    
-    % 初始化 5D 矩阵
+    %% --- 5. Build the 5D RGB stack ---
+    % Dimensions: [Height, Width, Z-slice, Channel, Layer(3)]
     rgb_stack_5d = zeros(ref_size(1), ref_size(2), ref_size(3), ref_size(4), 3, 'uint8');
-    
-    fprintf('  创建 5D 矩阵 [H=%d, W=%d, Z=%d, Ch=%d, Layer=3]...\n', ...
-            ref_size(1), ref_size(2), ref_size(3), ref_size(4));
 
+    for i = 1:3
+        switch layers(i).type
+            case 'image'
+                rgb_stack_5d(:, :, :, :, i) = layers(i).data;
 
-    % 遍历 Layers 并填充数据
-    for i = 1:3 
+            case 'spots'
+                spots_table = layers(i).data;
+                if isempty(spots_table), continue; end
+                rgb_stack_5d(:, :, :, :, i) = DrawMarkers3D(spots_table, ref_size, ...
+                                                            opts.marker_size, opts.marker_intensity);
 
-        if isempty(layers(i).type)
-            % 跳过空 Layer
-
-            continue;
-
-        elseif strcmp(layers(i).type, 'image')
-            % 图像处理: 直接填入
-            
-            curr_image = layers(i).data;
-            rgb_stack_5d(:, :, :, :, i) = curr_image;
-            
-        elseif strcmp(layers(i).type, 'spots')
-            % 斑点处理: 绘制斑点
-            
-            spots_table = layers(i).data;
-            if isempty(spots_table), continue; end
-
-            layer_4d_data = DrawMarkers3D(spots_table, ref_size, opts.marker_size, opts.marker_intensity);
-            rgb_stack_5d(:, :, :, :, i) = layer_4d_data;
-
-        elseif strcmp(layers(i).type, 'polygons')
-            % 多边形处理: 绘制多边形掩膜
-
-            poly_struct = layers(i).data;
-            if isempty(poly_struct), continue; end
-            
-            layer_4d_data = DrawPolygonMask(poly_struct, ref_size, opts.voxel_size);
-            rgb_stack_5d(:, :, :, :, i) = layer_4d_data;
-
+            case 'polygons'
+                poly_struct = layers(i).data;
+                if isempty(poly_struct), continue; end
+                rgb_stack_5d(:, :, :, :, i) = DrawPolygonMask(poly_struct, ref_size, opts.voxel_size);
         end
     end
 
 
-    %% --- 5. 保存结果 ---
-    % layer_types = {layers(1).type, layers(2).type, layers(3).type};
-    % matching_filenames = {layers(1).fnames, layers(2).fnames, layers(3).fnames};
-    
-    SaveRGBStack(rgb_stack_5d,opts.output_dir, ...
+    %% --- 6. Save ---
+    SaveRGBStack(rgb_stack_5d, opts.output_dir, ...
                  opts.position_name, opts.prefix, opts.channel_merge, opts.z_projection);
 
-    fprintf('\n--- PlotBack 完成 ---\n\n');
+    fprintf('--- PlotBack finished: %s ---\n\n', opts.position_name);
+end
+
+%% Local helper functions
+function s = size4(a)
+    % Size of an array as [H, W, Z, C] (trailing singleton dimensions included)
+    s = [size(a, 1), size(a, 2), size(a, 3), size(a, 4)];
+end
+
+function s = size_str(sz)
+    s = strjoin(arrayfun(@num2str, sz, 'UniformOutput', false), ' x ');
+end
+
+function s = layer_label(dir_path, file_name)
+    if isempty(file_name)
+        s = '(empty)';
+    else
+        s = fullfile(dir_path, file_name);
+    end
 end

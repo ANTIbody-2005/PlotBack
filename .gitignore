@@ -1,2 +1,5 @@
 # Any test scripts
 *test*
+
+# Local cluster-specific submission scripts
+submit_plotback.sh

@@ -1,89 +1,101 @@
 function [spots_table, file_names] = LoadSpotsData(spots_dir_path, file_name_pattern)
 
-% LoadSpotsData - 读取并解析斑点CSV文件
+% LoadSpotsData - Read and parse a spot CSV file
 %
-% 语法:
+% Syntax:
 %   [spots_table, file_names] = LoadSpotsData(spots_dir_path, file_name_pattern)
 %
-% 输入:
-%   spots_dir_path    - CSV文件所在的文件夹路径
-%   file_name_pattern - 文件名 (例如 'spots.csv', 如果输入通配符如 '*.csv'，只会读取第一个匹配的文件)
+% Inputs:
+%   spots_dir_path    - folder containing the CSV file
+%   file_name_pattern - file name (e.g. 'spots.csv'; with a wildcard such as
+%                       '*.csv' only the first match is read)
 %
-% 输出:
-%   spots_table       - 包含斑点信息的 Table (x, y, z, intensity, channel 等)
-%   file_names        - 包含单个被加载文件名的 Cell Array (长度为1)
+% Outputs:
+%   spots_table       - table with spot information (x, y, z, channel, coords, ...)
+%   file_names        - cell array with the name of the loaded file (length 1)
+%
+% Coordinates are 1-based (x = column, y = row, z = slice). The optional
+% 'channel' column holds 1-based numbers or labels such as 'ch00' (= channel 1).
 
 
-    % --- 1. 查找文件 ---
+    % --- 1. Find the file ---
     full_pattern = fullfile(spots_dir_path, file_name_pattern);
     file_list = dir(full_pattern);
-    
+
     if isempty(file_list)
-        warning('LoadSpotsData: 在 "%s" 中未找到匹配 "%s" 的文件。', spots_dir_path, file_name_pattern);
-        spots_table = [];
-        file_names = {};
-        return;
+        error('LoadSpotsData:fileNotFound', ...
+              'LoadSpotsData: no file matching "%s" in "%s".', file_name_pattern, spots_dir_path);
     end
-    
-    % 按文件名排序
+
+    % Sort by file name
     [~, idx] = sort({file_list.name});
     file_list = file_list(idx);
 
-    % 如果有多个文件，只取第一个
+    % With several matches, read only the first one
     if length(file_list) > 1
-        warning('LoadSpotsData: 找到 %d 个匹配文件，仅读取第一个: %s', length(file_list), file_list(1).name);
+        warning('LoadSpotsData:multipleFiles', ...
+                'LoadSpotsData: %d files match, reading only the first: %s', length(file_list), file_list(1).name);
         file_list = file_list(1);
     end
-    
-    file_names = {file_list(1).name}; % 记录文件名 (长度为1)
+
+    file_names = {file_list(1).name};
     file_path = fullfile(file_list(1).folder, file_list(1).name);
-    
-    % --- 2. 读取并解析 CSV ---
+
+    % --- 2. Read the CSV ---
     try
         opts = detectImportOptions(file_path);
-        
-        % 优化读取，只读取需要的列
+
+        % Read only the columns that are needed
         orig_vars = opts.VariableNames;
-        
         var_names_lower = lower(orig_vars);
         cols_to_keep = {'x', 'y', 'z', 'intensity', 'channel', 'probability'};
         idx_to_keep = ismember(var_names_lower, cols_to_keep);
-        
-        % 按照原始变量名设置选择列
         opts.SelectedVariableNames = orig_vars(idx_to_keep);
+
+        % Force numeric columns to double (a header-only file would otherwise be read as text)
+        num_vars = orig_vars(ismember(var_names_lower, {'x', 'y', 'z', 'intensity', 'probability'}));
+        opts = setvartype(opts, num_vars, 'double');
         spots_table = readtable(file_path, opts);
-        
-        % 读取后再统一转为小写
+
+        % Use lower-case column names
         spots_table.Properties.VariableNames = lower(spots_table.Properties.VariableNames);
-        
+
     catch ME
-        warning('LoadSpotsData: 无法加载CSV文件 "%s". 错误: %s', file_names{1}, ME.message);
-        spots_table = [];
-        return;
+        error('LoadSpotsData:readFailed', ...
+              'LoadSpotsData: cannot read CSV file "%s": %s', file_path, ME.message);
     end
-    
-    % --- 3. 数据验证与处理 ---
-    
-    % 验证必需的列是否存在
+
+    % --- 3. Validate and post-process ---
+
+    % Check required columns
     required_cols = {'x', 'y', 'z'};
     if ~all(ismember(required_cols, spots_table.Properties.VariableNames))
-        warning('LoadSpotsData: 文件 "%s" 缺少必需的 x, y, z 列。', file_names{1});
-        spots_table = [];
-        return;
+        error('LoadSpotsData:missingColumns', ...
+              'LoadSpotsData: "%s" lacks the required x, y, z columns.', file_path);
     end
-    
-    % 将坐标合并为一列并四舍五入 (便于后续绘图索引)
+
+    % Rounded coordinates in one column (used as pixel indices)
     spots_table.coords = round(table2array(spots_table(:, required_cols)));
-    
-    % 解析通道信息 (例如，'ch00' -> 1, 'ch01' -> 2)
+
+    % Parse channel labels (e.g. 'ch00' -> 1, 'ch01' -> 2)
     if ismember('channel', spots_table.Properties.VariableNames)
-        if iscell(spots_table.channel) % 如果是 'ch00' 这种字符串
-            % 从字符串中提取数字并加1（因为通道通常从0开始）
-            spots_table.channel = cellfun(@(s) sscanf(s, 'ch%d') + 1, spots_table.channel);
+        channel = spots_table.channel;
+        if iscell(channel) || isstring(channel)
+            channel = cellstr(channel);
+            parsed = cellfun(@(s) sscanf(s, 'ch%d', 1), channel, 'UniformOutput', false);
+            bad = cellfun(@isempty, parsed);
+            if any(bad)
+                error('LoadSpotsData:badChannel', ...
+                      ['LoadSpotsData: unrecognised channel label "%s" in "%s"; ' ...
+                       'expected a 1-based number or a label such as "ch00".'], ...
+                      channel{find(bad, 1)}, file_path);
+            end
+            % Labels are 0-based ('ch00' is the first channel)
+            spots_table.channel = reshape(cell2mat(parsed), [], 1) + 1;
         end
     else
-        % 如果没有channel列，默认所有点都属于通道1
+        % Without a channel column all spots belong to channel 1
         spots_table.channel = ones(height(spots_table), 1);
     end
-    
+
 end
